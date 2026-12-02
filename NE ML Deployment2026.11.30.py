@@ -27,7 +27,7 @@ feature_ranges = {
 }
 
 # Streamlit 界面
-st.title("AdaBoost Prediction Model for Negative Emotions in Primiparous Women Using SHAP Visualization")
+st.title("Predicting Negative Emotions in Primiparous Women: An AdaBoost Model with SHAP Visualization")
 st.header("Enter the following variable values:")
 
 feature_values = {}
