@@ -27,8 +27,8 @@ feature_ranges = {
 }
 
 # Streamlit 界面
-st.title("Prediction Model with SHAP Visualization")
-st.header("Enter the following feature values:")
+st.title("AdaBoost Prediction Model for Negative Emotions in Primiparous Women Using SHAP Visualization")
+st.header("Enter the following variable values:")
 
 feature_values = {}
 for feature, properties in feature_ranges.items():
