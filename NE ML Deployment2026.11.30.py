@@ -103,12 +103,12 @@ if st.button("Predict"):
                 else:
                     expected_value = base_vals
 
-            # 绘制力图
+            # 绘制力图（关键修正：使用新版 shap.plots.force 接口）
             fig = plt.figure(figsize=(15, 3))
-            shap.force_plot(
-                expected_value,
-                vals,
-                features.iloc[0],
+            shap.plots.force(
+                base_value=expected_value,
+                shap_values=vals,
+                features=features.iloc[0],
                 matplotlib=True,
                 show=False
             )
