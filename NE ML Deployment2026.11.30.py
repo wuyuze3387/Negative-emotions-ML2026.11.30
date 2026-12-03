@@ -63,32 +63,43 @@ if st.button("Predict"):
                 explainer = shap.TreeExplainer(model)
                 shap_values = explainer.shap_values(features)
 
-                # 二分类：取正类（类别 1）的 SHAP 值和基准值
+                # 兼容不同类型的返回值并安全提取
                 if isinstance(shap_values, list):
-                    vals = shap_values[1][0]
-                    expected_value = explainer.expected_value[1] # TreeExplainer 仍使用 expected_value
+                    vals = shap_values[1][0] if len(shap_values) > 1 else shap_values[0][0]
+                    exp_val = explainer.expected_value
+                    expected_value = exp_val[1] if isinstance(exp_val, (list, np.ndarray)) and len(exp_val) > 1 else (exp_val[0] if isinstance(exp_val, (list, np.ndarray)) else exp_val)
+                elif isinstance(shap_values, np.ndarray):
+                    if len(shap_values.shape) == 3:
+                        vals = shap_values[0, :, 1] if shap_values.shape[2] > 1 else shap_values[0, :, 0]
+                    else:
+                        vals = shap_values[0]
+                    exp_val = explainer.expected_value
+                    expected_value = exp_val[1] if isinstance(exp_val, (list, np.ndarray)) and len(exp_val) > 1 else (exp_val[0] if isinstance(exp_val, (list, np.ndarray)) else exp_val)
                 else:
-                    vals = shap_values[0, :, 1]
-                    expected_value = (
-                        explainer.expected_value[1]
-                        if isinstance(explainer.expected_value, (list, np.ndarray))
-                        else explainer.expected_value
-                    )
+                    # 新版 Explanation 对象
+                    vals = shap_values.values[0]
+                    if len(vals.shape) > 1:
+                        vals = vals[:, 1] if vals.shape[1] > 1 else vals[:, 0]
+                    
+                    base_vals = shap_values.base_values
+                    if isinstance(base_vals, (list, np.ndarray)):
+                        expected_value = base_vals[1] if len(base_vals) > 1 else base_vals[0]
+                    else:
+                        expected_value = base_vals
+
             except Exception:
                 # 分支 B：通用解释器（回退方案）
                 background = shap.sample(features, 10) if len(features) > 10 else features
                 explainer = shap.Explainer(model.predict_proba, background)
                 explanation = explainer(features)
 
-                # 【关键修正】从 Explanation 对象中提取 base_values
                 vals = explanation.values[0]
                 if len(vals.shape) > 1:
-                    vals = vals[:, 1]  # 取正类
+                    vals = vals[:, 1] if vals.shape[1] > 1 else vals[:, 0]
 
-                # 从 explanation.base_values 中获取基准值（兼容标量或数组形式）
                 base_vals = explanation.base_values
                 if isinstance(base_vals, (list, np.ndarray)):
-                    expected_value = base_vals[1] # 二分类取正类
+                    expected_value = base_vals[1] if len(base_vals) > 1 else base_vals[0]
                 else:
                     expected_value = base_vals
 
