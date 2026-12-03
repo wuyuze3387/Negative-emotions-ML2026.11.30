@@ -56,59 +56,16 @@ if st.button("Predict"):
         else:
             st.success(f"Low Risk. Predicted probability of Negative Emotions is **{probability:.2f}%**")
 
-        # 2. 计算 SHAP 值
+        # 2. 计算 SHAP 值并绘图
         with st.spinner("Calculating SHAP values..."):
-            try:
-                # 分支 A：树模型专用解释器（首选）
-                explainer = shap.TreeExplainer(model)
-                shap_values = explainer.shap_values(features)
+            # 统一使用新版 Explanation 对象，这是最稳健的方式
+            explainer = shap.TreeExplainer(model)
+            explanation = explainer(features)  # 返回 Explanation 对象
 
-                # 兼容不同类型的返回值并安全提取
-                if isinstance(shap_values, list):
-                    vals = shap_values[1][0] if len(shap_values) > 1 else shap_values[0][0]
-                    exp_val = explainer.expected_value
-                    expected_value = exp_val[1] if isinstance(exp_val, (list, np.ndarray)) and len(exp_val) > 1 else (exp_val[0] if isinstance(exp_val, (list, np.ndarray)) else exp_val)
-                elif isinstance(shap_values, np.ndarray):
-                    if len(shap_values.shape) == 3:
-                        vals = shap_values[0, :, 1] if shap_values.shape[2] > 1 else shap_values[0, :, 0]
-                    else:
-                        vals = shap_values[0]
-                    exp_val = explainer.expected_value
-                    expected_value = exp_val[1] if isinstance(exp_val, (list, np.ndarray)) and len(exp_val) > 1 else (exp_val[0] if isinstance(exp_val, (list, np.ndarray)) else exp_val)
-                else:
-                    # 新版 Explanation 对象
-                    vals = shap_values.values[0]
-                    if len(vals.shape) > 1:
-                        vals = vals[:, 1] if vals.shape[1] > 1 else vals[:, 0]
-                    
-                    base_vals = shap_values.base_values
-                    if isinstance(base_vals, (list, np.ndarray)):
-                        expected_value = base_vals[1] if len(base_vals) > 1 else base_vals[0]
-                    else:
-                        expected_value = base_vals
-
-            except Exception:
-                # 分支 B：通用解释器（回退方案）
-                background = shap.sample(features, 10) if len(features) > 10 else features
-                explainer = shap.Explainer(model.predict_proba, background)
-                explanation = explainer(features)
-
-                vals = explanation.values[0]
-                if len(vals.shape) > 1:
-                    vals = vals[:, 1] if vals.shape[1] > 1 else vals[:, 0]
-
-                base_vals = explanation.base_values
-                if isinstance(base_vals, (list, np.ndarray)):
-                    expected_value = base_vals[1] if len(base_vals) > 1 else base_vals[0]
-                else:
-                    expected_value = base_vals
-
-            # 绘制力图（关键修正：使用新版 shap.plots.force 接口）
             fig = plt.figure(figsize=(15, 3))
+            # 新版 API：直接传入单个样本的 Explanation 对象即可
             shap.plots.force(
-                base_value=expected_value,
-                shap_values=vals,
-                features=features.iloc[0],
+                explanation[0],  # 对第一个样本绘图
                 matplotlib=True,
                 show=False
             )
@@ -123,4 +80,22 @@ if st.button("Predict"):
             plt.close(fig)
 
     except Exception as e:
-        st.error(f"An error occurred during prediction: {e}")
+        # 如果 TreeExplainer 因模型是 Pipeline 而失败，则回退
+        try:
+            with st.spinner("Retrying with general explainer..."):
+                background = shap.sample(features, 10) if len(features) > 10 else features
+                explainer = shap.Explainer(model.predict_proba, background)
+                explanation = explainer(features)
+
+                fig = plt.figure(figsize=(15, 3))
+                shap.plots.force(explanation[0], matplotlib=True, show=False)
+
+                buf = io.BytesIO()
+                plt.savefig(buf, format="png", bbox_inches="tight", dpi=200)
+                buf.seek(0)
+
+                st.subheader("SHAP Force Plot Explanation (Fallback)")
+                st.image(buf, caption="SHAP Force Plot", use_container_width=True)
+                plt.close(fig)
+        except Exception as e2:
+            st.error(f"An error occurred during prediction: {e2}")
