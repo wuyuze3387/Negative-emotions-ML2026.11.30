@@ -1,24 +1,17 @@
-import streamlit as st
-import joblib
-import shap
-import pandas as pd
-import matplotlib.pyplot as plt
-import numpy as np
 import io
 
-# 加载模型
-try:
-    model = joblib.load('AdaBoost.pkl')
-except FileNotFoundError:
-    st.error("Model file 'AdaBoost.pkl' not found. Please upload the model file.")
-    st.stop()
+import joblib
+import matplotlib.pyplot as plt
+import pandas as pd
+import shap
+import streamlit as st
 
-# 特征范围定义（截图部分，未改）
-feature_names = [
-    "Resilience", "Family support", "Psychological birth trauma", 
-    "Intrapartum pain", "Postpartum pain"
+# ---------------- 配置 ----------------
+FEATURE_NAMES = [
+    "Resilience", "Family support", "Psychological birth trauma",
+    "Intrapartum pain", "Postpartum pain",
 ]
-feature_ranges = {
+FEATURE_RANGES = {
     "Resilience": {"min": 6, "max": 30, "default": 22},
     "Family support": {"min": 1, "max": 10, "default": 8},
     "Psychological birth trauma": {"min": 0, "max": 36, "default": 13},
@@ -26,76 +19,97 @@ feature_ranges = {
     "Postpartum pain": {"min": 0, "max": 10, "default": 6},
 }
 
-# Streamlit 界面（截图部分，未改）
-st.title("Predicting Negative Emotions in Primiparous Women: An AdaBoost Model with SHAP Visualization")
+# ---------------- 缓存资源 ----------------
+@st.cache_resource
+def load_model():
+    return joblib.load("AdaBoost.pkl")
+
+@st.cache_resource
+def build_tree_explainer(model):
+    try:
+        return shap.TreeExplainer(model)
+    except Exception:
+        return None
+
+def render_force_plot(explanation_row) -> bytes:
+    fig = plt.figure(figsize=(15, 3))
+    shap.plots.force(explanation_row, matplotlib=True, show=False)
+    buf = io.BytesIO()
+    plt.savefig(buf, format="png", bbox_inches="tight", dpi=200)
+    plt.close(fig)
+    return buf.getvalue()
+
+def positive_class_index(model) -> int:
+    """从 model.classes_ 中稳健地定位正类下标。"""
+    classes = list(model.classes_)
+    for target in (1, "1", True, "Yes", "yes", "Positive", "pos"):
+        if target in classes:
+            return classes.index(target)
+    return len(classes) - 1  # 兜底：默认最后一列是正类
+
+# ---------------- 页面 ----------------
+st.title("Predicting Negative Emotions in Primiparous Women: "
+         "An AdaBoost Model with SHAP Visualization")
 st.header("Enter the following variable values:")
 
+try:
+    model = load_model()
+except FileNotFoundError:
+    st.error("Model file 'AdaBoost.pkl' not found. Please upload the model file.")
+    st.stop()
+
 feature_values = {}
-for feature, properties in feature_ranges.items():
+for feature in FEATURE_NAMES:
+    p = FEATURE_RANGES[feature]
     feature_values[feature] = st.number_input(
-        label=f"{feature} ({properties['min']} - {properties['max']})",
-        min_value=float(properties["min"]),
-        max_value=float(properties["max"]),
-        value=float(properties["default"]),
+        label=f"{feature} ({p['min']} - {p['max']})",
+        min_value=float(p["min"]),
+        max_value=float(p["max"]),
+        value=float(p["default"]),
+        step=1.0,
     )
 
-# 转换为模型输入格式
-features = pd.DataFrame([feature_values], columns=feature_names)
+features = pd.DataFrame([feature_values], columns=FEATURE_NAMES)
 
-# 预测与 SHAP 可视化
 if st.button("Predict"):
     try:
-        # 1. 模型预测
-        predicted_class = model.predict(features)[0]
+        pos_idx = positive_class_index(model)
         predicted_proba = model.predict_proba(features)[0]
-        probability = predicted_proba[1] * 100
+        probability = predicted_proba[pos_idx] * 100
+        is_high_risk = predicted_proba[pos_idx] >= 0.5
 
         st.subheader("Prediction Result:")
-        if predicted_class == 1:
-            st.error(f"High Risk! Predicted probability of Negative Emotions is **{probability:.2f}%**")
+        if is_high_risk:
+            st.error(f"High Risk! Predicted probability of Negative Emotions "
+                     f"is **{probability:.2f}%**")
         else:
-            st.success(f"Low Risk. Predicted probability of Negative Emotions is **{probability:.2f}%**")
+            st.success(f"Low Risk. Predicted probability of Negative Emotions "
+                       f"is **{probability:.2f}%**")
 
-        # 2. 计算 SHAP 值并绘图
         with st.spinner("Calculating SHAP values..."):
-            # 统一使用新版 Explanation 对象，这是最稳健的方式
-            explainer = shap.TreeExplainer(model)
-            explanation = explainer(features)  # 返回 Explanation 对象
+            explanation, fallback_note = None, ""
+            tree_explainer = build_tree_explainer(model)
+            if tree_explainer is not None:
+                try:
+                    explanation = tree_explainer(features)
+                except Exception:
+                    explanation = None  # 例如模型是 Pipeline 时在此失败
 
-            fig = plt.figure(figsize=(15, 3))
-            # 新版 API：直接传入单个样本的 Explanation 对象即可
-            shap.plots.force(
-                explanation[0],  # 对第一个样本绘图
-                matplotlib=True,
-                show=False
-            )
+            if explanation is None:
+                # 注意：更稳妥的做法是用训练集抽样作为背景数据，
+                # 单行输入作背景基线没有统计意义
+                explainer = shap.Explainer(model.predict_proba, features)
+                explanation = explainer(features)
+                fallback_note = " (Fallback)"
 
-            # 保存到内存
-            buf = io.BytesIO()
-            plt.savefig(buf, format="png", bbox_inches="tight", dpi=200)
-            buf.seek(0)
+            # 多输出（各类别概率）时，只取正类对应的输出再绘图
+            if getattr(explanation.values, "ndim", 2) == 3:
+                explanation = explanation[..., pos_idx]
 
-            st.subheader("SHAP Force Plot Explanation")
-            st.image(buf, caption="SHAP Force Plot", use_container_width=True)
-            plt.close(fig)
+            img_bytes = render_force_plot(explanation[0])
+
+        st.subheader(f"SHAP Force Plot Explanation{fallback_note}")
+        st.image(img_bytes, caption="SHAP Force Plot", use_container_width=True)
 
     except Exception as e:
-        # 如果 TreeExplainer 因模型是 Pipeline 而失败，则回退
-        try:
-            with st.spinner("Retrying with general explainer..."):
-                background = shap.sample(features, 10) if len(features) > 10 else features
-                explainer = shap.Explainer(model.predict_proba, background)
-                explanation = explainer(features)
-
-                fig = plt.figure(figsize=(15, 3))
-                shap.plots.force(explanation[0], matplotlib=True, show=False)
-
-                buf = io.BytesIO()
-                plt.savefig(buf, format="png", bbox_inches="tight", dpi=200)
-                buf.seek(0)
-
-                st.subheader("SHAP Force Plot Explanation (Fallback)")
-                st.image(buf, caption="SHAP Force Plot", use_container_width=True)
-                plt.close(fig)
-        except Exception as e2:
-            st.error(f"An error occurred during prediction: {e2}")
+        st.error(f"An error occurred during prediction: {e}")
